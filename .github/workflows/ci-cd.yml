@@ -1,0 +1,77 @@
+# ------------------------------------------------------------------
+# My first CI/CD pipeline (GitHub Actions)
+#
+#   push / pull request  ->  [lint] -> [test] -> [build]  -> [deploy]
+#                              \_______ CI _______/          \_ CD _/
+#
+# CI runs on every push and every pull request.
+# CD (deploy) runs ONLY when code lands on the main branch AND CI passed.
+# ------------------------------------------------------------------
+name: CI-CD
+
+# TRIGGERS: when should this pipeline run?
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # adds a "Run workflow" button in the Actions tab
+
+# Permissions the deploy job needs to publish to GitHub Pages
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  # ---------------- CI: Continuous Integration ----------------
+  lint:
+    runs-on: ubuntu-latest # a fresh Linux machine (a "runner")
+    steps:
+      - uses: actions/checkout@v4 # get the code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip # caching = faster pipelines
+      - run: pip install -r requirements.txt
+      - run: ruff check . # code style / quality gate
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: # run the same tests on several Python versions
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v # if ANY test fails, the pipeline stops here
+
+  build:
+    needs: [lint, test] # only build if lint AND test passed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m app.build_site # produce the "artifact"
+      - uses: actions/upload-pages-artifact@v3 # save it for the deploy job
+        with:
+          path: site
+
+  # ---------------- CD: Continuous Deployment ----------------
+  deploy:
+    needs: build
+    # Never deploy from a pull request, only from main
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
